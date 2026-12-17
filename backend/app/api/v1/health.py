@@ -1,36 +1,47 @@
-"""Health and readiness endpoints."""
 
-import logging
+"""Health-check endpoints for InvoiceOps."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from app.database.session import engine
-
-logger = logging.getLogger(__name__)
-router = APIRouter(tags=["Health"])
+from app.database.session import get_db
 
 
-@router.get("/health", summary="Check whether the API process is running")
-def health_check() -> dict[str, str]:
-    """Liveness check: does not depend on PostgreSQL being available."""
-    return {"status": "ok", "service": "invoiceops-api"}
+# Create a router for health-check endpoints.
+router = APIRouter(prefix="/health")
 
 
-@router.get("/health/db", summary="Check PostgreSQL connectivity")
-def database_health_check() -> dict[str, str]:
-    """Readiness check: execute a lightweight query against PostgreSQL."""
+@router.get("")
+def health_check():
+    """Check whether the API application is running."""
+
+    return {
+        "status": "ok",
+        "service": "invoiceops-api",
+    }
+
+
+@router.get("/db")
+def database_health(db: Session = Depends(get_db)):
+    """Check whether PostgreSQL is accessible."""
+
     try:
-        # SELECT 1 confirms that the application can establish a DB connection.
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    except SQLAlchemyError as exc:
-        # Keep connection details out of the HTTP response; log them server-side.
-        logger.exception("PostgreSQL health check failed")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Database is unavailable",
-        ) from exc
+        # Execute a lightweight database query.
+        db.execute(text("SELECT 1"))
 
-    return {"status": "ok", "database": "connected"}
+        return {
+            "status": "ok",
+            "database": "connected",
+        }
+
+    except SQLAlchemyError:
+        # Return service unavailable if the DB check fails.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "error",
+                "database": "disconnected",
+            },
+        )
